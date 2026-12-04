@@ -1,4 +1,3 @@
-use hex::FromHex;
 use hyper::{body::Body, rt::ReadBufCursor, Uri};
 use hyper_util::{
     client::legacy::{
@@ -181,12 +180,17 @@ fn parse_socket_path(uri: &Uri) -> Result<PathBuf, io::Error> {
     }
 
     if let Some(host) = uri.host() {
-        let bytes = Vec::from_hex(host).map_err(|_| {
+        let invalid_host = || {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid URL, host must be a hex-encoded path",
             )
-        })?;
+        };
+        // Socket URI hosts use bare hex. The codec also accepts a 0x prefix.
+        if host.starts_with("0x") || host.starts_with("0X") {
+            return Err(invalid_host());
+        }
+        let bytes = const_hex::decode(host).map_err(|_| invalid_host())?;
 
         Ok(PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
     } else {
@@ -221,3 +225,19 @@ pub trait UnixClientExt<B: Body + Send> {
 }
 
 impl<B: Body + Send> UnixClientExt<B> for Client<UnixConnector, B> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn socket_host_requires_unprefixed_hex() {
+        let uri = "unix://6f6B:0/".parse().unwrap();
+        assert_eq!(parse_socket_path(&uri).unwrap(), PathBuf::from("ok"));
+        for host in ["0x6f6b", "0X6f6b"] {
+            let uri = format!("unix://{host}:0/").parse().unwrap();
+            let error = parse_socket_path(&uri).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+}
