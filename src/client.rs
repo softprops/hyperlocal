@@ -1,3 +1,4 @@
+use hex_conservative::prelude::FromHex;
 use hyper::{body::Body, rt::ReadBufCursor, Uri};
 use hyper_util::{
     client::legacy::{
@@ -180,17 +181,12 @@ fn parse_socket_path(uri: &Uri) -> Result<PathBuf, io::Error> {
     }
 
     if let Some(host) = uri.host() {
-        let invalid_host = || {
+        let bytes = Vec::from_hex(host).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid URL, host must be a hex-encoded path",
             )
-        };
-        // Socket URI hosts use bare hex. The codec also accepts a 0x prefix.
-        if host.starts_with("0x") || host.starts_with("0X") {
-            return Err(invalid_host());
-        }
-        let bytes = const_hex::decode(host).map_err(|_| invalid_host())?;
+        })?;
 
         Ok(PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
     } else {
